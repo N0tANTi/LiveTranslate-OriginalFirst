@@ -1,0 +1,20 @@
+--- a/subtitle_overlay.py
++++ b/subtitle_overlay.py
+@@ -423,7 +423,7 @@
+         v.setSpacing(1)
+         self._main = _WrapLabel()
+-        v.addWidget(self._main)
+         self._sub = _WrapLabel()
+         v.addWidget(self._sub)
++        v.addWidget(self._main)
+         # Own row so hovering never re-wraps the text.
+         self._meta = _MetaRow(self)
+--- a/paths.py
++++ b/paths.py
+@@ -33,5 +33,5 @@
+         return None
+     exe_dir = Path(sys.executable).resolve().parent
+-    if exe_dir.name.lower() == _CURRENT_DIR_NAME:
++    if exe_dir.name.lower() in (_CURRENT_DIR_NAME, "original-first"):
+         return exe_dir.parent
+     return exe_dir
