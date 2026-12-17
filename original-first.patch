@@ -9,6 +9,151 @@
 +        v.addWidget(self._main)
          # Own row so hovering never re-wraps the text.
          self._meta = _MetaRow(self)
+@@ -564,27 +564,60 @@
+
+ class _ResizeGrip(QWidget):
+-    def __init__(self, parent):
++    """A border or corner of the frameless overlay, in Qt logical pixels."""
++
++    def __init__(self, parent, dx, dy):
+         super().__init__(parent)
+-        self.setFixedSize(14, 14)
+-        self.setCursor(Qt.CursorShape.SizeFDiagCursor)
++        self._dx, self._dy = dx, dy
+         self._start_pos = None
++        if dx and dy:
++            cursor = Qt.CursorShape.SizeFDiagCursor if dx == dy else Qt.CursorShape.SizeBDiagCursor
++        else:
++            cursor = Qt.CursorShape.SizeHorCursor if dx else Qt.CursorShape.SizeVerCursor
++        self.setCursor(cursor)
++
++    def place(self, w, h):
++        corner = 14
++        thickness = corner if self._dx and self._dy else 6
++        x = {-1: 0, 0: corner, 1: w - thickness}[self._dx]
++        y = {-1: 0, 0: corner, 1: h - thickness}[self._dy]
++        self.setGeometry(x, y, thickness if self._dx else w - 2 * corner,
++                         thickness if self._dy else h - 2 * corner)
++        self.raise_()
+
+     def mousePressEvent(self, e):
+-        if e.button() == Qt.MouseButton.LeftButton:
+-            window = self.window()
+-            self._start_pos = e.globalPosition().toPoint()
+-            self._start_size = window.size()
+-            screen = QApplication.screenAt(window.pos()) or window.screen()
+-            self._limit = _size_limit(screen).expandedTo(self._start_size)
++        if e.button() != Qt.MouseButton.LeftButton:
++            return
++        window = self.window()
++        if window._mode_anim is not None:
++            window._mode_anim.stop()
++        self._start_pos = e.globalPosition().toPoint()
++        self._start = window.geometry()
++        screen = QApplication.screenAt(self._start_pos) or window.screen()
++        area = screen.availableGeometry()
++        # Keep the opposite edge fixed, including at the minimum size. A window
++        # already spanning displays must not snap smaller on the first move.
++        w = (self._start.right() - area.left() if self._dx < 0
++             else area.right() - self._start.left()) + 1
++        h = (self._start.bottom() - area.top() if self._dy < 0
++             else area.bottom() - self._start.top()) + 1
++        self._limit = QSize(w, h).boundedTo(area.size()).expandedTo(self._start.size())
+
+     def mouseMoveEvent(self, e):
+-        if self._start_pos is not None and e.buttons() & Qt.MouseButton.LeftButton:
+-            delta = e.globalPosition().toPoint() - self._start_pos
+-            size = self._start_size + QSize(delta.x(), delta.y())
+-            self.window()._set_overlay_size(size.boundedTo(self._limit))
++        if self._start_pos is None or not e.buttons() & Qt.MouseButton.LeftButton:
++            return
++        window = self.window()
++        delta = e.globalPosition().toPoint() - self._start_pos
++        old = self._start
++        size = old.size() + QSize(self._dx * delta.x(), self._dy * delta.y())
++        size = size.expandedTo(window.minimumSize()).boundedTo(self._limit)
++        x = old.right() + 1 - size.width() if self._dx < 0 else old.x()
++        y = old.bottom() + 1 - size.height() if self._dy < 0 else old.y()
++        window._preferred_size = size
++        window.setGeometry(x, y, size.width(), size.height())
+
+     def mouseReleaseEvent(self, e):
+         if e.button() == Qt.MouseButton.LeftButton:
+             self._start_pos = None
++            self.window().flush_pending()
+
+
+@@ -689,5 +722,5 @@
+         width, height = 560, 420
+         self.setGeometry(geo.right() - width - 20, geo.bottom() - height - 60, width, height)
+-        self.setMinimumSize(360, 120)
++        self.setMinimumSize(264, 96)
+
+         root = QVBoxLayout(self)
+@@ -742,5 +775,8 @@
+         root.addWidget(self._monitor)
+
+-        self._grip = _ResizeGrip(self)
++        self._grips = [
++            _ResizeGrip(self, dx, dy)
++            for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy
++        ]
+
+         self._ct_timer = QTimer(self)
+@@ -792,5 +828,5 @@
+         limit = QSize()
+         for candidate in QApplication.screens():
+-            limit = limit.expandedTo(_size_limit(candidate))
++            limit = limit.expandedTo(candidate.availableGeometry().size())
+             bounds = candidate.availableGeometry()
+             if (type(x) is int and type(y) is int
+@@ -836,7 +872,15 @@
+             finally:
+                 self._correcting_size = False
+-        self._grip.move(self.width() - self._grip.width(), self.height() - self._grip.height())
+-        self._grip.raise_()
++        for grip in self._grips:
++            grip.place(self.width(), self.height())
++        self._update_chrome()
++        self._schedule_scroll()
+         self._schedule_pos_save()
++
++    def _update_chrome(self):
++        # Leave a draggable space between the language chip and the five buttons.
++        self._chip.setMaximumWidth(self.width() - 192)
++        self._sync_chip()
++        self._monitor.setVisible(not self._compact and self.width() >= 360 and self.height() >= 136)
+
+     def moveEvent(self, event):
+@@ -957,5 +1001,6 @@
+         style = ctypes.windll.user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
+         in_header = 0 <= local.x() <= self.width() and 0 <= local.y() < self._header.height()
+-        want = style & ~_WS_EX_TRANSPARENT if in_header else style | _WS_EX_TRANSPARENT
++        on_grip = any(g.geometry().contains(local) or g._start_pos is not None for g in self._grips)
++        want = style & ~_WS_EX_TRANSPARENT if in_header or on_grip else style | _WS_EX_TRANSPARENT
+         if want != style:
+             ctypes.windll.user32.SetWindowLongW(hwnd, _GWL_EXSTYLE, want)
+@@ -984,5 +1029,5 @@
+             return
+         self._compact = compact
+-        self._monitor.setVisible(not compact)
++        self._update_chrome()
+         self._header.setFixedHeight(32 if compact else 38)
+         for msg in self._messages.values():
+@@ -1153,5 +1198,5 @@
+         self._scroll.setStyleSheet(
+             "QScrollArea { border: none; background: transparent; }"
+-            "QScrollBar:vertical { width: 6px; background: transparent; margin: 2px; }"
++            "QScrollBar:vertical { width: 12px; background: transparent; margin: 2px 6px 2px 0; }"
+             f"QScrollBar::handle:vertical {{ background: rgba({fg},60); border-radius: 3px; min-height: 24px; }}"
+             f"QScrollBar::handle:vertical:hover {{ background: rgba({fg},110); }}"
+@@ -1175,5 +1220,5 @@
+             m = self._models[self._model_index]
+             model = m.get("name", m.get("model", ""))
+-        self._chip.set_state(self._src, self._tgt, model)
++        self._chip.set_state(self._src, self._tgt, model if self.width() >= 380 else "")
+
+     def export_messages(self, mode: str, parent=None):
 --- a/paths.py
 +++ b/paths.py
 @@ -33,5 +33,5 @@
@@ -18,3 +163,21 @@
 +    if exe_dir.name.lower() in (_CURRENT_DIR_NAME, "original-first"):
          return exe_dir.parent
      return exe_dir
+--- a/tests/test_overlay.py
++++ b/tests/test_overlay.py
+@@ -274,9 +274,10 @@
+     ov.move(100, 100)
+     ov.show()
+-    _mouse(ov._grip, QEvent.Type.MouseButtonPress, 660, 520)
+-    _mouse(ov._grip, QEvent.Type.MouseMove, 5000, 5000)
+-    assert ov.size() == QSize(960, 720)
+-    _mouse(ov._grip, QEvent.Type.MouseMove, 720, 550)
+-    _mouse(ov._grip, QEvent.Type.MouseButtonRelease, 720, 550)
++    grip = ov.childAt(ov.width() - 6, ov.height() - 6)
++    _mouse(grip, QEvent.Type.MouseButtonPress, 660, 520)
++    _mouse(grip, QEvent.Type.MouseMove, 5000, 5000)
++    assert ov.size() == QSize(1100, 800)  # Available area from (100, 100).
++    _mouse(grip, QEvent.Type.MouseMove, 720, 550)
++    _mouse(grip, QEvent.Type.MouseButtonRelease, 720, 550)
+     assert ov.size() == QSize(620, 450)
+     ov.resize(744, 540)
