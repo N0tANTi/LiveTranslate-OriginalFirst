@@ -4,6 +4,12 @@
 
 本仓库提供补丁和测试。首次构建及下载模型需要联网，选用本地识别和翻译模型后，处理音频无需云端 API 密钥。模型、运行库和 Windows 可执行文件需另行获取或构建。
 
+## 本地翻译启动保护
+
+启动时只加载已选模型。未配置翻译模型、本地模型尚未就绪或启动失败时，悬浮窗只显示原文。这段时间的字幕不会补译。模型就绪后，新句子恢复流式翻译。切换模型时，排队的旧字幕不会转交给新模型。已发送的请求无法撤回。
+
+内置本地翻译只连接本机的 127.0.0.1，禁用代理及 HTTP 重定向。请检查当前选中的模型，保存在设置里的云端模型仍可使用。本保护仅覆盖定制版的字幕翻译请求。原版、远程语音识别和手动开启的 OBS 局域网共享均不在此范围内。详见[启动问题修复记录](docs/history/2026-12-18-local-translation.md)。
+
 ## 调整历史悬浮窗
 
 鼠标靠近窗口边缘、指针变成双向箭头后，按住左键拖动。拖左右边调整宽度，拖上下边调整高度，拖四角同时调整宽高。要移动整个窗口，拖动标题栏空白处即可。松开鼠标后，程序会保存位置和尺寸，下次启动时恢复。
@@ -28,7 +34,7 @@ uv pip install --python $py -r packaging\requirements-build.txt
 & $py packaging\make_icon.py .tmp\icon
 & $py -m PyInstaller --clean packaging\livetranslate.spec
 uv pip install --python $py pytest
-& $py -m pytest -q "$patch\test_original_first.py" tests\test_overlay.py tests\test_stable_subtitles.py
+& $py -m pytest -q "$patch\test_original_first.py" "$patch\test_local_guard.py" tests\test_overlay.py tests\test_stable_subtitles.py tests\test_local_model_switch.py
 ```
 
 ## 使用与恢复
